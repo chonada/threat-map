@@ -1,0 +1,97 @@
+name: Update threat map
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"   # about every 30 min; odd minutes avoid GitHub's busy top-of-hour
+  workflow_dispatch:           # "Run workflow" button in the Actions tab
+  push:
+    branches: [main]
+
+permissions:
+  contents: write              # only used by the keep-alive commit
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  LICENSE_KEY: ${{ secrets.MAXMIND_LICENSE_KEY }}   # optional: fresher GeoLite2 data
+  S3_BUCKET: ${{ vars.S3_BUCKET }}                  # optional: also copy the site to S3
+  FEED_USER_AGENT: ${{ vars.FEED_USER_AGENT }}      # optional: contact info sent to the feeds
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Week number for GeoLite2 cache
+        id: week
+        run: echo "w=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore GeoLite2 database
+        if: env.LICENSE_KEY != ''
+        id: geocache
+        uses: actions/cache@v6
+        with:
+          path: node_modules/geoip-lite/data
+          key: geolite2-${{ steps.week.outputs.w }}
+
+      - name: Download fresh GeoLite2 database (weekly)
+        if: env.LICENSE_KEY != '' && steps.geocache.outputs.cache-hit != 'true'
+        continue-on-error: true     # falls back to the database bundled with geoip-lite
+        run: npm run updatedb
+
+      - name: Build threat.json
+        run: npm run build
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Copy site to S3 (optional)
+        if: env.S3_BUCKET != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+        run: |
+          aws s3 cp site/threat.json "s3://$S3_BUCKET/threat-map/threat.json" --cache-control "max-age=60"
+          aws s3 sync site "s3://$S3_BUCKET/threat-map/" --exclude threat.json --cache-control "max-age=3600"
+
+      # GitHub turns off scheduled workflows after 60 days with no commits.
+      # This adds a tiny commit only when the last one is over 30 days old.
+      - name: Keep schedule alive
+        if: github.event_name == 'schedule'
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt 2592000 ]; then
+            date -u > .github/heartbeat.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+            git add .github/heartbeat.txt
+            git commit -m "Keep scheduled workflow alive"
+            git push
+          fi
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

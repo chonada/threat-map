@@ -1,0 +1,15 @@
+{
+  "name": "threat-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-updating world map of blacklisted IPs, built by GitHub Actions and served on GitHub Pages",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "updatedb": "node node_modules/geoip-lite/scripts/updatedb.js",
+    "serve": "npx --yes http-server site -p 8080 -c-1"
+  },
+  "dependencies": {
+    "geoip-lite": "1.4.10"
+  },
+  "engines": { "node": ">=20" }
+}

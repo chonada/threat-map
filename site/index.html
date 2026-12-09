@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Threat Map</title>
+<meta name="claude:search" content="An animated world threat map built from real public blacklist and honeypot data. Glowing pulses on a dark dot-matrix globe replay where tens of thousands of blacklisted IP addresses are located, with country rankings, the noisiest attacking IPs, and the most-probed ports. The data refreshes automatically every half hour. Similar to a cyber attack map or live threat map.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@600;800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a night operations console, calm and exact, no hype
+   IDEA: the night side of Earth seen from orbit, where hostile hosts glow like city lights
+   PICTURE: full-width dot-matrix world map with vermilion flares replaying the snapshot
+   COLOUR and TYPE: deep ink ground, slate land dots, vermilion #ff4a1c accent, warm white flares; Sofia Sans Condensed + Instrument Sans
+   LAYOUT: finding as title, map as the band, then three evidence panels and a reading guide */
+:root{color-scheme:dark;--bg:#0a0e13;--panel:#111821;--line:#1f2a36;--ink:#e9eef3;--mute:#8d9aa8;--dot:#26323f;--hot:#ff4a1c;--warm:#ffd9c7}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Sofia Sans Condensed",sans-serif;font-weight:800;line-height:1.05;text-wrap:balance;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:max(4vw,16px)}
+.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{padding:clamp(24px,4vw,48px) 0 18px}
+header h1{font-size:clamp(30px,4.6vw,50px);max-width:20ch}
+header p{margin:12px 0 0;max-width:68ch;font-size:16px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:13px;color:var(--mute)}
+.meta b{color:var(--ink);font-weight:600}
+</style>
+<header class="wrap">
+  <h1 id="title">Where today's blacklisted IPs live</h1>
+  <p id="lede" class="mute">Loading the latest blacklist data…</p>
+  <div class="meta" id="meta"></div>
+</header>
+
+<style>
+.mapband{position:relative;border-block:1px solid var(--line);background:radial-gradient(ellipse at 50% 40%,#101823 0%,var(--bg) 70%)}
+.fig{position:relative;width:100%;aspect-ratio:360/142;min-height:220px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:absolute;left:max(2vw,10px);bottom:12px;display:flex;flex-direction:column;gap:2px;font-size:13px;pointer-events:none;max-width:46%}
+.hud .big{font-family:"Sofia Sans Condensed";font-weight:800;font-size:clamp(22px,3vw,34px);line-height:1;color:var(--warm);font-variant-numeric:tabular-nums}
+.feed{position:absolute;right:max(2vw,10px);bottom:12px;width:min(260px,40%);font-size:13px;line-height:1.45;pointer-events:none;text-align:right}
+.feed div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:fade 4s forwards}
+.feed span{color:var(--hot)}
+@keyframes fade{0%{opacity:0;transform:translateY(6px)}8%{opacity:1;transform:none}75%{opacity:.9}100%{opacity:.25}}
+.tip{position:absolute;pointer-events:none;background:#0a0e13ee;border:1px solid var(--line);padding:8px 10px;border-radius:6px;font-size:13px;display:none;z-index:2;max-width:240px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px 0}
+.controls button,.controls select{font:600 15px "Instrument Sans";min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.controls button[aria-pressed=true]{background:var(--hot);border-color:var(--hot);color:#140600}
+.controls label{font-size:14px;color:var(--mute);display:flex;gap:8px;align-items:center}
+:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
+.note{font-size:13px;color:var(--mute);margin-left:auto}
+@media(max-width:600px){.feed{display:none}.hud{max-width:90%}.note{margin-left:0}}
+</style>
+<section class="mapband">
+  <div class="fig" id="fig"><canvas id="cv" aria-label="World map of blacklisted IP locations" role="img"></canvas>
+    <div class="hud"><span class="big" id="count">0</span><span class="mute" id="countLbl">flares replayed</span></div>
+    <div class="feed" id="feed" aria-hidden="true"></div>
+    <div class="tip" id="tip"></div>
+  </div>
+</section>
+<div class="wrap controls">
+  <button id="play" aria-pressed="true">Pause</button>
+  <label for="speed">Speed <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="3">Fast</option></select></label>
+  <label for="minl">Listed on <select id="minl"><option value="2" selected>2+ lists</option><option value="3">3+ lists</option><option value="5">5+ lists</option></select></label>
+  <span class="note" id="fresh">Flare timing is for display, not real arrival times.</span>
+</div>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,2.4vw,28px);padding:clamp(20px,3vw,40px) 0}
+@media(max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}
+.card h2{font-size:26px;margin-bottom:4px}
+.card .sub{font-size:13px;color:var(--mute);margin:0 0 14px}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14px;padding:4px 0}
+.row .bar{height:10px;border-radius:5px;background:var(--hot);opacity:.9}
+.row .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:6px 4px}
+td{padding:6px 4px;border-bottom:1px solid #18212b}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+code{font-size:13px;color:var(--warm)}
+</style>
+<main class="wrap">
+  <div class="grid">
+    <section class="card"><h2>By country</h2><p class="sub">Blacklisted IPs hosted in each country</p><div id="ctry"></div></section>
+    <section class="card"><h2>Noisiest single IPs</h2><p class="sub">DShield sensor reports, last day</p><div class="scroll"><table class="stack"><thead><tr><th>IP</th><th>Location</th><th class="n">Reports</th></tr></thead><tbody id="dsh"></tbody></table></div></section>
+    <section class="card"><h2>What they knock on</h2><p class="sub">Most-probed ports on DShield sensors</p><div id="ports"></div></section>
+  </div>
+</main>
+
+<style>
+.guide{border-top:1px solid var(--line);padding:clamp(24px,3vw,44px) 0 56px}
+.guide h2{font-size:clamp(26px,3vw,34px);margin-bottom:14px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 40px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.guide p{margin:0 0 12px;max-width:68ch}
+.guide a{color:var(--warm)}
+</style>
+<section class="wrap guide">
+  <h2>How to read this map</h2>
+  <div class="cols">
+    <div>
+      <p><b>A location is where an IP is hosted, not who is behind it.</b> Most of these addresses are cloud servers, hijacked home routers or proxies. That's why the US and big cloud regions top the list: that's where the computers are.</p>
+      <p><b>No targets are drawn.</b> These public feeds name attacking sources but not their victims, so the map doesn't make up arcs toward targets.</p>
+    </div>
+    <div>
+      <p><b>Sources.</b> <a href="https://github.com/stamparm/ipsum">IPsum</a> (a daily merge of 30+ blacklists), <a href="https://isc.sans.edu/">SANS ISC DShield</a> (volunteer firewall logs), located with the free MaxMind GeoLite2 database (city-level, often approximate).</p>
+      <p><b>Freshness.</b> A scheduled GitHub Actions job rebuilds the data about every 30 minutes, and this page checks for new data every 5 minutes. IPsum itself updates once a day; DShield roughly hourly.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+let D=null,LAND=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const fmt=n=>n.toLocaleString('en');
+let rn;try{rn=new Intl.DisplayNames(['en'],{type:'region'})}catch(e){}
+const cname=cc=>{try{return (rn&&cc&&rn.of(cc))||cc||'Unknown'}catch(e){return cc||'Unknown'}};
+const short=n=>n.replace('United States','US').replace('United Kingdom','UK').replace('South Korea','S. Korea');
+
+function render(){
+const C=D.countries, top=C[0], next5=C.slice(1,6).reduce((a,c)=>a+c[1],0);
+if(top&&top[1]>next5){$('title').textContent=`${cname(top[0])} hosts more blacklisted IPs than the next five countries combined`;}
+$('lede').textContent=`Each flare is one of ${fmt(D.located)} real IP addresses that appear on two or more public blacklists, placed at its approximate location. ${short(cname(top[0]))}: ${fmt(top[1])}. Next five together: ${fmt(next5)}.`;
+const upd=new Date(D.ipsumUpdated);
+$('meta').innerHTML=`<span>Blacklist snapshot <b>${esc(isNaN(upd)?D.ipsumUpdated:upd.toLocaleString('en-AU',{dateStyle:'medium',timeStyle:'short'}))}</b></span><span>IPs listed: <b>${fmt(D.total)}</b></span><span>Located: <b>${fmt(D.located)}</b></span><span>Countries: <b>${fmt(C.length)}</b></span>`;
+
+// country bars
+const cmax=C[0][1];
+$('ctry').innerHTML=C.slice(0,12).map(c=>`<div class="row"><span class="nm">${esc(short(cname(c[0])))}</span><span class="bar" style="width:${(c[1]/cmax*100).toFixed(1)}%"></span><span class="num">${fmt(c[1])}</span></div>`).join('');
+// dshield table
+$('dsh').innerHTML=D.dshield.slice(0,12).map(r=>`<tr><td><code>${esc(r.ip)}</code></td><td>${esc([r.city,short(cname(r.cc))].filter(Boolean).join(', '))}</td><td class="n">${fmt(r.reports)}</td></tr>`).join('');
+// ports
+const PN={0:'Malformed',587:'Mail submit',21:'FTP',22:'SSH',23:'Telnet',25:'SMTP',53:'DNS',80:'HTTP',81:'Alt HTTP',123:'NTP',443:'HTTPS',445:'SMB',465:'SMTPS',1433:'MS SQL',2323:'Alt Telnet',3306:'MySQL',3389:'Remote Desktop',5060:'SIP (VoIP)',5555:'Android ADB',5900:'VNC',6379:'Redis',8080:'Alt HTTP',8443:'Alt HTTPS',8728:'MikroTik API',9200:'Elasticsearch',37215:'Huawei router',52869:'UPnP'};
+const P=D.ports.slice(0,10),pmax=P.length?P[0].records:1;
+if(!P.length)$('ports').innerHTML='<p class="mute">DShield data unavailable in this build.</p>';
+if(!D.dshield.length)$('dsh').innerHTML='<tr><td colspan="3" class="mute">DShield data unavailable in this build.</td></tr>';
+if(P.length)$('ports').innerHTML=P.map(p=>`<div class="row"><span class="nm">${esc(p.port)} <span class="mute">${esc(PN[p.port]||'')}</span></span><span class="bar" style="width:${(p.records/pmax*100).toFixed(1)}%;background:var(--warm)"></span><span class="num">${fmt(p.records)}</span></div>`).join('');
+
+pool();if(W)drawBase();ago();
+}
+function ago(){if(!D)return;const m=Math.round((Date.now()-new Date(D.generated))/60000);$('fresh').textContent=`Data rebuilt ${m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'}. Flare timing is for display, not real arrival times.`}
+// map
+const cv=$('cv'),ctx=cv.getContext('2d'),fig=$('fig'),tip=$('tip');
+let S=1.5,LAT0=84,LATN=-58;
+let W=0,H=0,dpr=1,base=null;
+const px=lon=>(lon+180)/360*W, py=lat=>(LAT0+S/2-lat)/(LAT0+S/2-LATN)*H;
+let cells=[],cum=[],tot=0,minl=2;
+const IDX={2:2,3:6,5:7};
+function pool(){if(!D)return;const k=IDX[minl];cells=D.cells.filter(c=>c[k]>0);cum=[];tot=0;for(const c of cells){tot+=c[k];cum.push(tot)}}
+function drawBase(){
+  if(!LAND||!D||!W)return;
+  base=document.createElement('canvas');base.width=cv.width;base.height=cv.height;
+  const b=base.getContext('2d');b.scale(dpr,dpr);const r=Math.max(0.9,W/360*S*0.3);
+  b.fillStyle='#26323f';
+  LAND.rows.forEach((row,i)=>{const lat=LAT0-i*S;for(const j of row){b.beginPath();b.arc(px(-180+S/2+j*S),py(lat),r,0,7);b.fill()}});
+  // resident glow: every cell, faint, sized by IP count
+  b.globalCompositeOperation='lighter';
+  for(const c of D.cells){const x=px(c[1]),y=py(c[0]),rr=Math.min(1.2+Math.sqrt(c[2])*0.55,14)*(W/1100+0.35);
+    const g=b.createRadialGradient(x,y,0,x,y,rr);g.addColorStop(0,'rgba(255,74,28,.55)');g.addColorStop(1,'rgba(255,74,28,0)');b.fillStyle=g;b.beginPath();b.arc(x,y,rr,0,7);b.fill()}
+}
+function size(){const r=fig.getBoundingClientRect();W=r.width;H=r.height;dpr=Math.min(devicePixelRatio||1,2);cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);drawBase()}
+const ro=new ResizeObserver(size);ro.observe(fig);
+
+const flares=[];let count=0,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches,speed=1,acc=0,last=0;
+function pick(){if(!tot)return null;const t=Math.random()*tot;let lo=0,hi=cum.length-1;while(lo<hi){const m=(lo+hi)>>1;if(cum[m]<t)lo=m+1;else hi=m}return cells[lo]}
+const feed=$('feed');
+function spawn(){const c=pick();if(!c)return;flares.push({x:c[1]+(Math.random()-.5)*.6,y:c[0]+(Math.random()-.5)*.6,t:0,big:c[3]/c[2]>=4});count++;
+  if(count%4===0){const d=document.createElement('div');d.innerHTML=`<span>●</span> ${esc([c[5],short(cname(c[4]))].filter(Boolean).join(', '))}`;feed.appendChild(d);while(feed.children.length>6)feed.firstChild.remove()}}
+function frame(ts){const dt=Math.min((ts-last)/1000||0,.1);last=ts;
+  if(playing){acc+=dt*18*speed;while(acc>1){spawn();acc--}}
+  ctx.clearRect(0,0,W,H);if(base)ctx.drawImage(base,0,0,W,H);
+  ctx.globalCompositeOperation='lighter';
+  for(let i=flares.length-1;i>=0;i--){const f=flares[i];if(playing)f.t+=dt*speed*.9;if(f.t>1){flares.splice(i,1);continue}
+    const x=px(f.x),y=py(f.y),k=f.t,s=W/1100+.4;
+    ctx.strokeStyle=`rgba(255,${f.big?217:120},${f.big?199:80},${(1-k)*.9})`;ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(x,y,(3+k*(f.big?26:16))*s,0,7);ctx.stroke();
+    const g=ctx.createRadialGradient(x,y,0,x,y,7*s);g.addColorStop(0,`rgba(255,235,220,${1-k})`);g.addColorStop(1,'rgba(255,74,28,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,7*s,0,7);ctx.fill()}
+  ctx.globalCompositeOperation='source-over';
+  $('count').textContent=fmt(count);
+  requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+if(!playing){$('play').textContent='Play';$('play').setAttribute('aria-pressed','false')}
+
+$('play').addEventListener('click',e=>{playing=!playing;e.currentTarget.textContent=playing?'Pause':'Play';e.currentTarget.setAttribute('aria-pressed',playing)});
+$('speed').addEventListener('change',e=>speed=+e.target.value);
+$('minl').addEventListener('change',e=>{minl=+e.target.value;pool();$('countLbl').textContent=`flares replayed (${minl}+ lists)`});
+
+// hover tooltip
+fig.addEventListener('pointermove',e=>{if(!D)return;const r=fig.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null,bd=144;
+  for(const c of D.cells){const dx=px(c[1])-mx,dy=py(c[0])-my,d=dx*dx+dy*dy;if(d<bd){bd=d;best=c}}
+  if(!best){tip.style.display='none';return}
+  tip.innerHTML=`<b>${esc(best[5]||'Unknown city')}</b>, ${esc(cname(best[4]))}<br>${fmt(best[2])} blacklisted IP${best[2]>1?'s':''}<br><span class="mute">avg ${(best[3]/best[2]).toFixed(1)} lists each</span>`;
+  tip.style.display='block';tip.style.left=Math.min(mx+14,W-250)+'px';tip.style.top=Math.max(my-70,4)+'px'});
+fig.addEventListener('pointerleave',()=>tip.style.display='none');
+
+async function load(first){
+  try{
+    if(!LAND){LAND=await (await fetch('land-dots.json')).json();S=LAND.step;LAT0=LAND.lat0;LATN=LAT0-(LAND.rows.length-1)*S-S/2}
+    const r=await fetch('threat.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    const nd=await r.json();if(D&&nd.generated===D.generated){ago();return}
+    D=nd;render();
+  }catch(e){if(first)$('lede').textContent='Could not load threat data ('+e.message+'). Run the GitHub workflow once to create threat.json.';}
+}
+load(true);setInterval(()=>load(false),5*60*1000);setInterval(ago,60000);
+}
+</script>
+</body></html>
