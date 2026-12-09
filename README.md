@@ -1,5 +1,4 @@
-# Threat Map
-
+# [Threat Map](https://chonada.github.io/threat-map/)
 A self-updating world map of IP addresses that currently appear on public blacklists. It runs entirely for free on GitHub:
 
 - **GitHub Actions** fetches the feeds about every 30 minutes, geolocates the IPs and writes `threat.json`.
